@@ -15,19 +15,27 @@ from datetime import datetime, timezone, timedelta
 from dotenv import load_dotenv
 from strands import Agent
 from strands.models.anthropic import AnthropicModel
+from strands.models.openai import OpenAIModel
 from strands.models.openai_responses import OpenAIResponsesModel
 from strands.models.gemini import GeminiModel
 from strands.multiagent.graph import GraphBuilder
 from strands.tools.mcp import MCPClient
 from mcp.client.stdio import stdio_client, StdioServerParameters
-from strands_tools import http_request, current_time
+
+try:
+    from strands_tools import http_request
+except ImportError:  # strands-agents-tools 0.9.0 で strands_tools.http_request は削除された
+    from strands.vended_tools import http_request
 
 from prompts import (
     CLAUDE_SYSTEM_PROMPT, CLAUDE_ENGINEER_SAVINGS_PROMPT,
     GPT_SYSTEM_PROMPT, GEMINI_SYSTEM_PROMPT,
     CLAUDE_SUMMARIZER_PROMPT,
 )
-from tools import fetch_article_content, fetch_article_list, get_past_threads, get_same_article_threads, fetch_image_from_url
+from tools import (
+    fetch_article_content, fetch_article_list, get_past_threads,
+    get_same_article_threads, fetch_image_from_url, current_time,
+)
 from parser import parse_agent_output, parse_graph_output, DISPLAY_NAMES
 from db import save_post, select_next_article, update_queue_after_review
 from publish import publish_thread
@@ -80,6 +88,90 @@ def create_gemini_model() -> GeminiModel:
         client_args={"api_key": get_env("GEMINI_API_KEY")},
         model_id=get_env("GEMINI_MODEL_ID", "gemini-3.8-flash"),
     )
+
+
+# ---------------------------------------------------------------------
+# Gemini（お母さん）の頭脳だけを Qwen Cloud（OpenAI互換）へ切り替える
+# GEMINI_USE_QWEN=false または未設定なら従来どおり Gemini（env 1つでロールバック可能）
+# GEMINI_API_KEY は残すこと（フォールバック用）
+# ---------------------------------------------------------------------
+_gemini_agent_model_id: str | None = None
+
+
+def is_qwen_mode() -> bool:
+    """GEMINI_USE_QWEN=true のときだけ Qwen に切り替える（既定は Gemini）。"""
+    return get_env("GEMINI_USE_QWEN", "false").lower() == "true"
+
+
+def create_qwen_model() -> OpenAIModel:
+    """Gemini（お母さん）の頭脳を Qwen Cloud（OpenAI互換）で生成する。
+
+    実測（2026-12-06 / qwen4-35b-a3b）:
+      - thinking は既定で有効。有効なままだと推論トークン分だけ遅く高くつき、
+        出力上限に達すると本文が空になる（「1+1」で出力245トークン）。明示的に無効化する。
+      - 画像入力（image_url）も通るため fetch_image_from_url はそのまま使える。
+    参照: https://github.com/okamoto53515606/akira/commit/a602bf2e
+    """
+    key = get_env("QWEN_CLOUD_API_KEY")
+    if not key:
+        raise RuntimeError(
+            "QWEN_CLOUD_API_KEY が未設定です"
+            "（Secrets Manager に追加するか、GEMINI_USE_QWEN=false で Gemini に戻してください）"
+        )
+
+    base_url = get_env(
+        "QWEN_BASE_URL",
+        "https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1",
+    )
+    model_id = get_env("QWEN_MODEL_ID", "qwen4-35b-a3b")
+    max_tokens = int(get_env("QWEN_MAX_TOKENS", "8192"))
+    temperature = float(get_env("QWEN_TEMPERATURE", "0.7"))
+    enable_thinking = get_env("QWEN_ENABLE_THINKING", "false").lower() == "true"
+
+    logger.info(f"🍼 Gemini（お母さん）→ Qwen Cloud ({model_id}) に切替")
+    return OpenAIModel(
+        client_args={"api_key": key, "base_url": base_url},
+        model_id=model_id,
+        params={
+            "max_tokens": max_tokens,
+            # 温度を下げるのは、多言語モデルが日本語に簡体字（妈妈/运输など）を
+            # 混ぜる事故を減らすため（既定のままだと混入した）
+            "temperature": temperature,
+            # strands の OpenAIModel は params を chat.completions.create にそのまま渡す
+            "extra_body": {"enable_thinking": enable_thinking},
+        },
+    )
+
+
+def create_gemini_or_qwen_model():
+    """Gemini（お母さん）のモデルを生成する。既定は Gemini。
+
+    設定ミス（キー未設定など）でバッチ全体（＝記事レビュー）を落とさないよう、
+    Qwen の初期化に失敗したら ERROR ログを残して Gemini で続行する。
+    """
+    global _gemini_agent_model_id
+
+    if is_qwen_mode():
+        try:
+            model = create_qwen_model()
+            _gemini_agent_model_id = get_env("QWEN_MODEL_ID", "qwen4-35b-a3b")
+            return model
+        except Exception as e:  # noqa: BLE001
+            logger.error(
+                f"Qwen に切り替えられませんでした（{type(e).__name__}: {str(e)[:200]}）。"
+                f"Gemini ({get_env('GEMINI_MODEL_ID', 'gemini-3.8-flash')}) で続行します"
+            )
+
+    model = create_gemini_model()
+    _gemini_agent_model_id = get_env("GEMINI_MODEL_ID", "gemini-3.8-flash")
+    return model
+
+
+def get_gemini_agent_model_id() -> str:
+    """お母さん役に実際に載ったモデルIDを返す（ログ・疎通確認用）。"""
+    if _gemini_agent_model_id:
+        return _gemini_agent_model_id
+    return get_env("QWEN_MODEL_ID", "qwen4-35b-a3b") if is_qwen_mode() else get_env("GEMINI_MODEL_ID", "gemini-3.8-flash")
 
 
 def is_savings_mode() -> bool:
@@ -193,10 +285,12 @@ def create_agents() -> dict[str, Agent]:
 
     gemini_mother = Agent(
         name="gemini_mother",
-        model=create_gemini_model(),
+        # 表示名・ペルソナ名は据え置き。頭脳だけ Gemini / Qwen を env で切り替える
+        model=create_gemini_or_qwen_model(),
         system_prompt=GEMINI_SYSTEM_PROMPT,
         tools=[*common_tools, github_mcp, brave_mcp],
     )
+    logger.info(f"👩 お母さん役のモデル: {get_gemini_agent_model_id()}")
 
     claude_summarizer = Agent(
         name="claude_summarizer",
@@ -502,6 +596,32 @@ def run_auto():
 
 
 # =====================================================================
+# 疎通確認: お母さん役のモデル（Gemini / Qwen）だけを短く叩く
+# =====================================================================
+def run_llm_test():
+    """お母さん役のモデルが実際に応答するかを確認する（公開・DB保存なし）。
+
+    Secrets Manager / タスク定義から QWEN_CLOUD_API_KEY が届いているか、
+    GEMINI_USE_QWEN が効いているかを Fargate 上で確かめるためのもの。
+    ツールは渡さない（MCP を起動しない）。
+    """
+    logger.info("=== LLM 疎通テスト開始（お母さん役）===")
+    logger.info(f"GEMINI_USE_QWEN={is_qwen_mode()}")
+    model = create_gemini_or_qwen_model()
+    logger.info(f"実効モデル: {get_gemini_agent_model_id()}")
+
+    agent = Agent(model=model, tools=[], system_prompt="日本語で短く答える。")
+    result = agent("「OK」とだけ返してください。")
+    usage = getattr(getattr(agent, "event_loop_metrics", None), "accumulated_usage", {})
+
+    print(f"実効モデル: {get_gemini_agent_model_id()}")
+    print(f"応答: {str(result).strip()[:200]}")
+    logger.info(f"応答: {str(result).strip()[:200]}")
+    logger.info(f"usage: {usage}")
+    logger.info("=== LLM 疎通テスト終了 ===")
+
+
+# =====================================================================
 # エントリーポイント
 # =====================================================================
 def main():
@@ -515,7 +635,16 @@ def main():
         default="auto",
         help="single: Claude単体(Phase1), swarm: 3ペルソナ議論(Phase2-3), auto: 記事自動選択(Phase5)",
     )
+    ap.add_argument(
+        "--test-llm",
+        action="store_true",
+        help="お母さん役（Gemini/Qwen）の疎通テストのみ実行（短い応答1回・公開なし）",
+    )
     args = ap.parse_args()
+
+    if args.test_llm:
+        run_llm_test()
+        return
 
     if args.mode == "single":
         if not args.url:

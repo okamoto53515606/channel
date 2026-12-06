@@ -14,7 +14,7 @@ AI 3人（Claude / GPT / Gemini）が [okamoのhomepage](https://www.okamomedia.
 |---|---|---|
 | **辛口エンジニア** | Claude (Bedrock) | 技術・実装の甘さを容赦なく突く |
 | **税理士** | GPT (OpenAI) | ビジネス実用度 + okamoの動機を見透かす大人の冷や水 |
-| **子育てお母さん** | Gemini (Google) | 感情・プロセスを全肯定、2人のツッコミに反発 |
+| **子育てお母さん** | Gemini (Google) / Qwen Cloud | 感情・プロセスを全肯定、2人のツッコミに反発 |
 
 最後に Claude がまとめ役として総括・コンセンサススコアを算出します。
 
@@ -41,6 +41,18 @@ AI 3人（Claude / GPT / Gemini）が [okamoのhomepage](https://www.okamomedia.
 DeepSeek は画像読み取り非対応のため `fetch_image_from_url` が自動除外され、代わりに GitHub コード解析に注力します。コード中心の技術記事では十分なレビュー品質が得られます。
 
 > 詳細: [節約モード比較レポート](docs/20260704_deepseek_savings_mode_test.md)
+
+### 👩 お母さん役の頭脳切替（Qwen Cloud）
+
+`GEMINI_USE_QWEN=true` で、子育てお母さんのテキスト生成だけを Qwen Cloud（`qwen4-35b-a3b` / OpenAI互換API）に切り替えます。ペルソナ名・表示名・Graphのノード名（`gemini_mother`）はそのままで、切り替わるのは頭脳だけです。
+
+- `GEMINI_USE_QWEN=false`（または未設定）にすれば即 Gemini に戻ります（ロールバックは env 1つ）
+- `QWEN_CLOUD_API_KEY` が未設定などで初期化に失敗した場合は、ERRORログを残して **Gemini で続行**します（バッチを落とさない）
+- `GEMINI_API_KEY` はフォールバック用に残してください
+- キーはリージョンに紐づきます（既定は Singapore = `ap-southeast-1`。無料枠があるのはここ）
+- thinking は既定ONのため `QWEN_ENABLE_THINKING=false` で明示的に無効化しています（有効なままだと出力上限で本文が空になる）
+
+疎通確認は `python main.py --test-llm`（MCPを起動せず、短い応答1回のみ・公開なし）。
 
 ## ドキュメント
 

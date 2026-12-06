@@ -6,8 +6,9 @@ requires-python = ">=3.12"
 dependencies = [
     # mcp 2.x が必要（litellm 1.100+ が mcp.types.CacheableResult を import する）。
     # strands-agents 1.55+ は mcp 1.x/2.x 両対応で MCPClient(url=...) が使える。
-    "strands-agents[anthropic,bedrock,openai,gemini]>=1.55",
-    "strands-agents-tools",
+    "strands-agents[anthropic,bedrock,openai,gemini]>=1.55,<2",
+    # 0.9.0 で http_request / current_time が削除された（main.py / tools.py で吸収済み）
+    "strands-agents-tools>=0.8,<1",
     "mcp>=2,<3",
     "litellm",
     "fastapi",

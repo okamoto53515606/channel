@@ -2,10 +2,29 @@
 
 import os
 import re
+from datetime import datetime, timedelta, timezone
 
 import requests
 from bs4 import BeautifulSoup
 from strands import tool
+
+_JST = timezone(timedelta(hours=9))
+
+
+@tool
+def current_time() -> dict:
+    """現在時刻（日本時間）を返す。
+
+    strands-agents-tools 0.9.0 で current_time ツールが削除されたため、
+    ローカル実装に置き換えた（agent からは今までどおり呼べる）。
+    """
+    now = datetime.now(_JST)
+    return {
+        "iso": now.isoformat(timespec="seconds"),
+        "date": now.strftime("%Y-%m-%d"),
+        "time": now.strftime("%H:%M:%S"),
+        "timezone": "Asia/Tokyo",
+    }
 
 
 @tool

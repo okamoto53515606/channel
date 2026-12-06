@@ -15,8 +15,8 @@ WORKDIR /app
 # 依存インストール（キャッシュ活用）
 COPY pyproject.toml ./
 RUN pip install --no-cache-dir . 2>/dev/null || pip install --no-cache-dir \
-    "strands-agents[anthropic,bedrock,openai,gemini]>=1.55" \
-    strands-agents-tools \
+    "strands-agents[anthropic,bedrock,openai,gemini]>=1.55,<2" \
+    "strands-agents-tools>=0.8,<1" \
     "mcp>=2,<3" \
     litellm \
     fastapi \

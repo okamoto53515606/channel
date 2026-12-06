@@ -13,6 +13,50 @@ DISPLAY_NAMES = {
     "claude_summarizer": "まとめ役",
 }
 
+# 多言語モデル（Qwen）が日本語に簡体字・中国語語彙を混ぜる事故の救済。
+# 中国語専用の語だけを対象にし、日本語でも使う字（没・愛など）は触らない。
+_ZH_TO_JA = {
+    "妈妈": "お母さん",
+    "运输": "運輸",
+    "的时候": "のとき",
+    "时候": "とき",
+    "这样": "こういう",
+    "这么": "こんな",
+    "这里": "ここ",
+    "这个": "この",
+    "这些": "これら",
+    "一样": "同じ",
+    "我们": "私たち",
+    "你们": "あなたたち",
+    "他们": "彼ら",
+    "问题": "問題",
+    "时间": "時間",
+    "东西": "もの",
+    "觉得": "思う",
+    "还是": "やはり",
+    "因为": "なぜなら",
+    "所以": "だから",
+    "但是": "でも",
+    "真的": "本当に",
+    "非常": "とても",
+    "谢谢": "ありがとう",
+    "喜欢": "好き",
+    "可爱": "かわいい",
+    "知道": "分かる",
+}
+
+
+def normalize_language(text: str) -> str:
+    """中国語（簡体字）の語彙を日本語に置換する。置換があれば警告ログを残す。"""
+    replaced = []
+    for zh in sorted(_ZH_TO_JA, key=len, reverse=True):
+        if zh in text:
+            replaced.append(f"{zh}->{_ZH_TO_JA[zh]}")
+            text = text.replace(zh, _ZH_TO_JA[zh])
+    if replaced:
+        logger.warning(f"中国語語彙を日本語に補正: {', '.join(replaced)}")
+    return text
+
 
 def parse_agent_output(text: str, agent_name: str) -> list[dict]:
     """エージェントの出力テキストからレス（書き込み）をパースする。
@@ -22,8 +66,9 @@ def parse_agent_output(text: str, agent_name: str) -> list[dict]:
     posts = []
 
     # パターン: "N ： 表示名 評価: +X" or "N ： 表示名 評価: -X"
+    # 空白・全半角コロンの揺れを許容する（"2 ： 名前評価: +4" のような崩れも拾う）
     pattern = re.compile(
-        r"^(\d+)\s*[：:]\s*(.+?)\s+評価:\s*([+-]?\d+)\s*$",
+        r"^(\d+)\s*[：:]\s*(.+?)\s*評価\s*[:：]\s*([+-]?\d+)\s*$",
         re.MULTILINE,
     )
 
@@ -36,7 +81,7 @@ def parse_agent_output(text: str, agent_name: str) -> list[dict]:
         # 本文: このマッチの終わりから次のマッチの始まりまで
         start = match.end()
         end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
-        post_text = text[start:end].strip()
+        post_text = normalize_language(text[start:end].strip())
 
         posts.append(
             {
@@ -54,7 +99,7 @@ def parse_agent_output(text: str, agent_name: str) -> list[dict]:
         posts.append(
             {
                 "post_number": "002",
-                "post_text": text.strip(),
+                "post_text": normalize_language(text.strip()),
                 "score": score,
                 "poster_name": agent_name,
                 "poster_display": DISPLAY_NAMES.get(agent_name, agent_name),
@@ -129,7 +174,7 @@ def parse_graph_output(result) -> list[dict]:
 def _extract_score(text: str) -> int | None:
     """テキストからスコアを抽出する。見つからない場合はNone。"""
     # "評価: +3" or "評価: -2" パターン
-    match = re.search(r"評価:\s*([+-]?\d+)", text)
+    match = re.search(r"評価\s*[:：]\s*([+-]?\d+)", text)
     if match:
         return int(match.group(1))
     return None
