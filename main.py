@@ -66,7 +66,7 @@ def get_env(key: str, default: str = "") -> str:
 def create_claude_model() -> AnthropicModel:
     return AnthropicModel(
         client_args={"api_key": get_env("CLAUDE_API_KEY")},
-        model_id=get_env("CLAUDE_MODEL_ID", "claude-sonnet-5-5"),
+        model_id=get_env("CLAUDE_MODEL_ID", "claude-sonnet-5-6"),
         max_tokens=16384,
     )
 
@@ -181,21 +181,21 @@ def is_savings_mode() -> bool:
     return bool(key and model)
 
 
-def create_deepseek_model():
-    """DeepSeek V4 Pro 用の LiteLLMModel を生成する（節約モード）。
-    APIキーは環境変数 DEEPSEEK_API_KEY を LiteLLM が自動読み取りするため、
-    コンストラクタには渡さない（api_key は strands の LiteLLMModel では無効なパラメータ）。
-    モデルIDには LiteLLM 用のプロバイダープレフィックス "deepseek/" を付与する。
+def create_deepseek_model() -> AnthropicModel:
+    """DeepSeek 用のモデルを生成する（節約モード）。
+
+    DeepSeek の Anthropic 互換 API を使う。思考モードではツール利用時に
+    思考内容の返送が必須で、strands の OpenAIModel はそれを落とすため使えない。
     """
-    from strands.models.litellm import LiteLLMModel
     model_id = get_env("DEEPSEEK_MODEL_ID", "deepseek-v4-pro")
-    if not model_id.startswith("deepseek/"):
-        model_id = f"deepseek/{model_id}"
-    # DeepSeek V4 Pro は最大 16,384 トークンまで出力可能（入力 128K）
-    # 記事レビューは長文になりやすいため、最大値に設定
-    return LiteLLMModel(
-        model_id=model_id,
-        params={"max_tokens": 16384},
+    return AnthropicModel(
+        client_args={
+            "api_key": get_env("DEEPSEEK_API_KEY"),
+            "base_url": "https://api.deepseek.com/anthropic",
+        },
+        model_id=model_id.removeprefix("deepseek/"),
+        # 記事レビューは長文になりやすいため大きめに設定
+        max_tokens=16384,
     )
 
 

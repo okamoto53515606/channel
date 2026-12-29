@@ -1349,7 +1349,7 @@ blueprint の §7 では `fetch_article_images` を独立ツールとして記�
 |---------|-----|
 | ECR | `210387976006.dkr.ecr.us-east-1.amazonaws.com/okamo-channel/batch` |
 | ECS Cluster | `okamo-channel` |
-| Task Definition | `okamo-channel-daily:9` (1vCPU / 4GB, FARGATE。`CLAUDE_MODEL_ID=claude-sonnet-5`, `OPEN_AI_MODEL_ID=gpt-5.4`) |
+| Task Definition | `okamo-channel-daily:27` (1vCPU / 4GB, FARGATE。`CLAUDE_MODEL_ID=claude-sonnet-5-6`, `OPEN_AI_MODEL_ID=gpt-6-luna`) |
 | Security Group | `sg-01d6b6ef85b437cdf` (VPC `vpc-017d9941ed7ca5abc`) |
 | Subnet | `subnet-0c90b7ed8de4233e3` (us-east-1a, public) |
 | CloudFront Distribution | `E37LFEKJD25A7E` / `d3ddsdu9l3dyk8.cloudfront.net` |
@@ -1404,3 +1404,9 @@ Bedrock では `us.anthropic.claude-opus-4-6-20250515-v1:0` のように日付�
 - **claude_engineer がまとめを書く問題**: レビュアーの1人であり、まとめ役（`claude_summarizer`）ではないことを明記する【注意】セクションを `CLAUDE_SYSTEM_PROMPT` に追加
 - **L1要約の除去**: `CLAUDE_SUMMARIZER_PROMPT` の出力項目から「L1要約」を削除（BBS に不要な要素だった）。出力は 3項目に: スレッドタイトル、まとめレス、総合評価スコア
 - **Gemini の評価スコア基準**: `GEMINI_SYSTEM_PROMPT` に【評価スコアの基準】を追加。+5 は本当に心が震えた時だけに限定し、通常は +3〜+4 が妥当とする指示。毎回満点では褒めの価値が薄れるため
+
+### LiteLLM の廃止（2026-12-29）
+
+節約モードの DeepSeek は、LiteLLM ではなく `AnthropicModel` + DeepSeek の Anthropic 互換 API（`base_url=https://api.deepseek.com/anthropic`）で呼び出す。LiteLLM のためだけに入れていた `fastapi` / `orjson` も依存から削除した。
+
+- DeepSeek の思考モードはツール利用時に思考内容の返送が必須。strands の `OpenAIModel` は `reasoningContent` を落とすため使わないこと

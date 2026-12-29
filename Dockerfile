@@ -14,13 +14,12 @@ WORKDIR /app
 
 # 依存インストール（キャッシュ活用）
 COPY pyproject.toml ./
+# ベースイメージ同梱の pip は脆弱性があるため先に更新する
+RUN pip install --no-cache-dir --upgrade "pip>=26.2"
 RUN pip install --no-cache-dir . 2>/dev/null || pip install --no-cache-dir \
     "strands-agents[anthropic,bedrock,openai,gemini]>=1.55,<2" \
     "strands-agents-tools>=0.8,<1" \
     "mcp>=2,<3" \
-    litellm \
-    fastapi \
-    orjson \
     python-dotenv \
     requests \
     beautifulsoup4 \
